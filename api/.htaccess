@@ -1,0 +1,15 @@
+# Let Apache pass the Authorization header to PHP (XAMPP strips it by default)
+SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+
+# Pretty URLs: /api/patients -> /api/api.php/patients
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^(.*)$ api.php/$1 [QSA,L]
+</IfModule>
+
+# Never serve config or source files directly
+<FilesMatch "^(config|config\.local)\.php$">
+    Require all denied
+</FilesMatch>

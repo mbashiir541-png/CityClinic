@@ -29,7 +29,9 @@ function config(?string $key = null)
 {
     static $config = null;
     if ($config === null) {
-        $config = require __DIR__ . '/../config.php';
+        // Load in an isolated scope: config.php's own variables (e.g. its
+        // foreach $key) must not overwrite this function's $key argument.
+        $config = (static fn() => require __DIR__ . '/../config.php')();
     }
     return $key === null ? $config : ($config[$key] ?? null);
 }
@@ -293,4 +295,87 @@ function require_role(string ...$roles): array
 function is_doctor_only(): bool
 {
     return has_role(ROLE_DOCTOR) && !has_role(ROLE_ADMIN, ROLE_RECEPTIONIST);
+}
+
+// ------------------------------------------------------------------
+// Patient authentication (separate from staff auth, see app/BLUEPRINT.md)
+// ------------------------------------------------------------------
+
+/** Strip spaces, dashes, dots and brackets; keep a leading +. */
+function normalize_phone(?string $phone): ?string
+{
+    if ($phone === null) return null;
+    $phone = trim($phone);
+    $plus = str_starts_with($phone, '+') ? '+' : '';
+    $digits = preg_replace('/\D+/', '', $phone);
+    return $digits === '' ? null : $plus . $digits;
+}
+
+/** Returns the logged-in patient account or throws 401. */
+function patient_auth(): array
+{
+    static $account = null;
+    if ($account !== null) return $account;
+
+    $token = bearer_token();
+    if (!$token) {
+        throw new HttpError(401, 'Please log in.');
+    }
+    $row = q('SELECT a.id, a.patient_id, a.email, a.phone, a.status
+              FROM patient_tokens t JOIN patient_accounts a ON a.id = t.account_id
+              WHERE t.token_hash = ? AND t.expires_at > NOW()', [hash('sha256', $token)])->fetch();
+    if (!$row) {
+        throw new HttpError(401, 'Your session has expired. Please log in again.');
+    }
+    if (!$row['status']) {
+        throw new HttpError(403, 'This account is disabled. Please contact the clinic.');
+    }
+    $account = [
+        'account_id' => (int)$row['id'],
+        'patient_id' => (int)$row['patient_id'],
+        'email'      => $row['email'],
+        'phone'      => $row['phone'],
+    ];
+    return $account;
+}
+
+/** Create a patient token; returns [token, expires_at]. */
+function issue_patient_token(int $accountId): array
+{
+    q('DELETE FROM patient_tokens WHERE account_id = ? AND expires_at <= NOW()', [$accountId]);
+    $token = bin2hex(random_bytes(32));
+    q('INSERT INTO patient_tokens (account_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? DAY))',
+        [$accountId, hash('sha256', $token), (int)config('patient_token_ttl_days')]);
+    $expires = q('SELECT expires_at FROM patient_tokens WHERE id = ?', [db()->lastInsertId()])->fetchColumn();
+    return [$token, $expires];
+}
+
+function client_ip(): string
+{
+    return substr($_SERVER['REMOTE_ADDR'] ?? 'unknown', 0, 45);
+}
+
+/** Throws 429 when this identifier + IP has too many recent failures. */
+function throttle_check(string $identifier): void
+{
+    $n = (int)q('SELECT COUNT(*) FROM patient_auth_failures
+                 WHERE identifier = ? AND ip = ? AND created_at > DATE_SUB(NOW(), INTERVAL ? MINUTE)',
+        [strtolower($identifier), client_ip(), (int)config('auth_failure_window_minutes')])->fetchColumn();
+    if ($n >= (int)config('auth_max_failures')) {
+        throw new HttpError(429, 'Too many attempts. Please try again in ' . (int)config('auth_failure_window_minutes') . ' minutes.');
+    }
+}
+
+function throttle_fail(string $identifier): void
+{
+    q('INSERT INTO patient_auth_failures (identifier, ip) VALUES (?, ?)', [strtolower($identifier), client_ip()]);
+    // Housekeeping: failures older than a day no longer matter.
+    if (random_int(1, 50) === 1) {
+        q('DELETE FROM patient_auth_failures WHERE created_at < DATE_SUB(NOW(), INTERVAL 1 DAY)');
+    }
+}
+
+function throttle_clear(string $identifier): void
+{
+    q('DELETE FROM patient_auth_failures WHERE identifier = ? AND ip = ?', [strtolower($identifier), client_ip()]);
 }

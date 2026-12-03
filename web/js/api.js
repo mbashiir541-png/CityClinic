@@ -84,6 +84,7 @@ export const api = {
   createPatient: (d) => request('POST', '/patients', d),
   updatePatient: (id, d) => request('PUT', `/patients/${id}`, d),
   deletePatient: (id) => request('DELETE', `/patients/${id}`),
+  appResetCode: (id) => request('POST', `/patients/${id}/app-reset-code`),
 
   doctors: (params) => request('GET', `/doctors${qs(params)}`),
   doctor: (id) => request('GET', `/doctors/${id}`),

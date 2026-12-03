@@ -8,6 +8,40 @@ import { doctorsView, doctorDetailView } from './views/doctors.js';
 import { usersView } from './views/users.js';
 import { hasRole } from './roles.js';
 
+const themeIcons = {
+  light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>',
+  dark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg>',
+};
+
+function setTheme(theme, persist = false) {
+  const selected = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = selected;
+  document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
+    const label = selected === 'dark' ? 'Light mode' : 'Dark mode';
+    const icon = selected === 'dark' ? themeIcons.light : themeIcons.dark;
+    const labelEl = button.querySelector('[data-theme-label]');
+    const iconEl = button.querySelector('[data-theme-icon]');
+    if (labelEl) labelEl.textContent = label;
+    if (iconEl) iconEl.innerHTML = icon;
+    button.setAttribute('aria-label', `Switch to ${label.toLowerCase()}`);
+    button.setAttribute('aria-pressed', String(selected === 'dark'));
+    button.title = `Switch to ${label.toLowerCase()}`;
+  });
+  if (persist) {
+    try {
+      localStorage.setItem('cityclinic.theme', selected);
+    } catch {
+      toast('Theme changed, but your preference could not be saved.', 'error');
+    }
+  }
+}
+
+document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
+  button.addEventListener('click', () =>
+    setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true));
+});
+setTheme(document.documentElement.dataset.theme);
+
 const ICONS = {
   dashboard: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
   appointments: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',

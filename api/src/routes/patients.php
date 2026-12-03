@@ -63,7 +63,34 @@ route('GET', '/patients/{id}', function ($p) {
     $patient['appointments'] = q('SELECT a.*, u.name AS doctor_name, d.specialization
         FROM appointments a JOIN doctors d ON d.id = a.doctor_id JOIN users u ON u.id = d.user_id
         WHERE a.patient_id = ? ORDER BY a.appointment_date DESC, a.start_time DESC', [$p['id']])->fetchAll();
+    $account = q('SELECT email, phone, status FROM patient_accounts WHERE patient_id = ?', [$p['id']])->fetch();
+    $patient['app_account'] = $account ? ['email' => $account['email'], 'phone' => $account['phone'], 'status' => (bool)$account['status']] : null;
     json_response($patient);
+});
+
+/**
+ * POST /patients/{id}/app-reset-code  (Admin, Receptionist)
+ * Issues a one-time 6-digit code the patient enters in the app to set a new
+ * password (no email/SMS exists, see app/BLUEPRINT.md D3). Shown to staff once.
+ */
+route('POST', '/patients/{id}/app-reset-code', function ($p) {
+    $me = require_role(ROLE_ADMIN, ROLE_RECEPTIONIST);
+    require_found(q('SELECT id FROM patients WHERE id = ?', [$p['id']])->fetch(), 'Patient');
+    $accountId = q('SELECT id FROM patient_accounts WHERE patient_id = ?', [$p['id']])->fetchColumn();
+    if (!$accountId) {
+        throw new HttpError(404, 'This patient has no app account.');
+    }
+    $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
+    db()->beginTransaction();
+    q('UPDATE patient_reset_codes SET used_at = NOW() WHERE account_id = ? AND used_at IS NULL', [$accountId]); // older codes stop working
+    q('INSERT INTO patient_reset_codes (account_id, code_hash, expires_at, created_by)
+       VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), ?)',
+        [$accountId, hash('sha256', $code), (int)config('reset_code_ttl_minutes'), $me['id']]);
+    $expires = q('SELECT expires_at FROM patient_reset_codes WHERE id = ?', [db()->lastInsertId()])->fetchColumn();
+    db()->commit();
+
+    json_response(['code' => $code, 'expires_at' => $expires], 201);
 });
 
 route('POST', '/patients', function () {

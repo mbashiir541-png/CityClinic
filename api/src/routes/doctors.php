@@ -201,20 +201,20 @@ route('DELETE', '/schedules/{id}', function ($p) {
 
 // ------------------------- Availability -------------------------
 
-route('GET', '/doctors/{id}/availability', function ($p) {
-    auth();
-    $doctor = find_doctor($p['id']);
-    $in = validate(['date' => query_param('date'), 'exclude' => query_param('exclude')],
-        ['date' => 'required|date', 'exclude' => 'int']);
-    $date = $in['date'];
+/**
+ * Slots for one doctor on one day (shared by the staff and patient routes).
+ * Returns [day_of_week, schedule blocks, slots[{start_time, end_time, available}]].
+ */
+function doctor_slots(int $doctorId, string $date, int $excludeId = 0): array
+{
     $day  = date('l', strtotime($date));
     $step = (int)config('slot_minutes') * 60;
 
     $blocks = q('SELECT start_time, end_time FROM doctor_schedules WHERE doctor_id = ? AND day_of_week = ? ORDER BY start_time',
-        [$p['id'], $day])->fetchAll();
+        [$doctorId, $day])->fetchAll();
     $booked = q("SELECT start_time, end_time FROM appointments
                  WHERE doctor_id = ? AND appointment_date = ? AND status <> 'Cancelled' AND id <> ?",
-        [$p['id'], $date, $in['exclude'] ?? 0])->fetchAll();
+        [$doctorId, $date, $excludeId])->fetchAll();
 
     $now = time();
     $slots = [];
@@ -231,10 +231,19 @@ route('GET', '/doctors/{id}/availability', function ($p) {
             $slots[] = ['start_time' => $s, 'end_time' => $e, 'available' => $free && $t > $now];
         }
     }
+    return [$day, $blocks, $slots];
+}
+
+route('GET', '/doctors/{id}/availability', function ($p) {
+    auth();
+    $doctor = find_doctor($p['id']);
+    $in = validate(['date' => query_param('date'), 'exclude' => query_param('exclude')],
+        ['date' => 'required|date', 'exclude' => 'int']);
+    [$day, $blocks, $slots] = doctor_slots($p['id'], $in['date'], $in['exclude'] ?? 0);
 
     json_response([
         'doctor_id'   => $doctor['id'],
-        'date'        => $date,
+        'date'        => $in['date'],
         'day_of_week' => $day,
         'working'     => $doctor['status'] && (bool)$blocks,
         'schedule'    => $blocks,

@@ -33,7 +33,7 @@ Run the script in MySQL Workbench or from the command line:
 mysql -u root -p < database/db.sql
 ```
 
-It is **safe to run on your existing `clinic_db`**. It never drops anything; it only creates missing tables (including the new `api_tokens` table), replaces the old `REPLACE_WITH_HASH` placeholder passwords with real ones, and inserts sample rows that are missing.
+It creates the `cityclinic` database. It is **safe to run on an existing database**: it never drops anything; it only creates missing tables (including `api_tokens` and the patient-app tables), replaces the old `REPLACE_WITH_HASH` placeholder passwords with real ones, and inserts sample rows that are missing.
 
 ### 2. Database password
 Create `api/config.local.php` (it is git-ignored):
@@ -43,11 +43,12 @@ Create `api/config.local.php` (it is git-ignored):
 return ['db' => [
     'user' => 'root',
     'pass' => 'YOUR_MYSQL_PASSWORD',
-    'port' => 3306,          // use 3307 if clinic_db lives on your other MySQL server
+    'port' => 3307,          // the MySQL server that holds the cityclinic database
+    'name' => 'cityclinic',
 ]];
 ```
 
-You can also use environment variables instead: `CLINIC_DB_HOST`, `CLINIC_DB_PORT`, `CLINIC_DB_NAME`, `CLINIC_DB_USER`, `CLINIC_DB_PASS`.
+Environment variables override both files: `cityclinicHOST`, `cityclinicPORT`, `cityclinicNAME`, `cityclinicUSER`, `cityclinicPASS`.
 
 ### 3. Run it
 **Option A — PHP built-in server** (simplest):
@@ -118,6 +119,15 @@ All bodies and responses are JSON. Errors look like `{"error": "...", "errors": 
 | GET / POST | `/users` | `{name, email, password, roles: [...]}` |
 | GET / PUT / DELETE | `/users/{id}` | DELETE disables the account |
 
+### Postman
+Import [docs/postman/CityClinic.postman_collection.json](docs/postman/CityClinic.postman_collection.json) into Postman (**Import → File**).
+Run **1. Auth → Login as Admin** first; the token is saved automatically and used by every other request.
+You can also run the whole collection with the Collection Runner. **It writes data** (test doctors, staff accounts, patients, appointments). The patient-app folder creates a new patient account and cancelled appointment each run; those records remain. Other folders delete most test records, but test staff/doctor *login accounts* stay (users are never hard-deleted). **Run it against a disposable test database, never the clinic's real one.** From the command line, point it at a test server explicitly:
+
+```bash
+npx newman run docs/postman/CityClinic.postman_collection.json --env-var "baseUrl=http://127.0.0.1:8099/api/api.php"
+```
+
 Example:
 ```bash
 curl -X POST http://localhost:8000/api/api.php/auth/login \
@@ -125,7 +135,29 @@ curl -X POST http://localhost:8000/api/api.php/auth/login \
   -d '{"email":"admin@clinic.com","password":"Admin@123"}'
 ```
 
+## Patient app (Flutter, `app/`)
+
+A mobile app for patients: register (or connect an existing clinic record), log in, browse doctors and their hours, book a free time, see upcoming/past/cancelled appointments, cancel up to 2 hours before, edit contact details, change password. The full specification is [app/BLUEPRINT.md](app/BLUEPRINT.md).
+
+**Setup**
+1. Re-run `database/db.sql` on your database (adds the patient tables and a test patient).
+2. Start the API so the phone/emulator can reach it: `php -S 0.0.0.0:8000` in the repo root.
+3. Run the app:
+   ```bash
+   cd app
+   flutter pub get
+   flutter run                                                                    # Android emulator (uses http://10.0.2.2:8000)
+   flutter run --dart-define=API_BASE_URL=http://192.168.x.x:8000/api/api.php     # real phone on the same Wi-Fi
+   flutter run --dart-define=CLINIC_PHONE=+252...                                 # optional: shown on Forgot password
+   ```
+Test patient: phone `0611111111` / `Patient@123` (PAT001).
+
+**Forgot password**: the clinic cannot send email/SMS, so a receptionist opens the patient in the web app and clicks **App password reset code**; the patient enters that 6-digit code (valid 30 minutes) in the app.
+
+**Tests**: `flutter analyze`, `flutter test` (unit + widget tests with a fake server). Against a running API on a test database: `flutter test test/live_api_test.dart --dart-define=LIVE_API=http://127.0.0.1:8099/api/api.php`, and on an emulator `flutter test integration_test/auth_flow_test.dart -d emulator-5554`.
+
 ## Going to production
 - Set `'debug' => false` and a real `'cors_origin'` in `config.local.php`.
-- Use a MySQL user with access only to `clinic_db` instead of `root`.
+- Use a MySQL user with access only to `cityclinic` instead of `root`.
+- Build the patient app with an **HTTPS** `API_BASE_URL` (release builds refuse plain http).
 - Serve over HTTPS.

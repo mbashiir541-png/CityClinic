@@ -8,9 +8,9 @@
 --   * it never drops tables or deletes your data
 -- ============================================================
 
-CREATE DATABASE IF NOT EXISTS clinic_db
+CREATE DATABASE IF NOT EXISTS cityclinic
     CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE clinic_db;
+USE cityclinic;
 
 -- 1. USERS
 CREATE TABLE IF NOT EXISTS users (
@@ -98,6 +98,56 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 );
 
 -- ============================================================
+-- PATIENT APP (see app/BLUEPRINT.md section 4.1)
+-- ============================================================
+
+-- 9. PATIENT ACCOUNTS: one login per patient record
+CREATE TABLE IF NOT EXISTS patient_accounts (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    patient_id INT NOT NULL UNIQUE,
+    email VARCHAR(100) NULL UNIQUE,
+    phone VARCHAR(20) NULL UNIQUE,            -- normalised: digits only, leading + kept
+    password VARCHAR(255) NOT NULL,
+    status BOOLEAN DEFAULT TRUE,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (patient_id) REFERENCES patients(id),
+    CHECK (email IS NOT NULL OR phone IS NOT NULL)
+);
+
+-- 10. PATIENT TOKENS (only sha256 of the token is stored)
+CREATE TABLE IF NOT EXISTS patient_tokens (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    account_id INT NOT NULL,
+    token_hash CHAR(64) NOT NULL UNIQUE,
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (account_id) REFERENCES patient_accounts(id) ON DELETE CASCADE
+);
+
+-- 11. PATIENT RESET CODES (issued by staff at the clinic)
+CREATE TABLE IF NOT EXISTS patient_reset_codes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    account_id INT NOT NULL,
+    code_hash CHAR(64) NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME NULL,
+    created_by INT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (account_id) REFERENCES patient_accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (created_by) REFERENCES users(id)
+);
+
+-- 12. FAILED PATIENT AUTH ATTEMPTS (throttling)
+CREATE TABLE IF NOT EXISTS patient_auth_failures (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    identifier VARCHAR(100) NOT NULL,
+    ip VARCHAR(45) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_failures_lookup (identifier, created_at)
+);
+
+-- ============================================================
 -- SAMPLE DATA (inserted only if missing)
 --
 -- Login accounts:
@@ -169,3 +219,8 @@ WHERE NOT EXISTS (
     SELECT 1 FROM appointments x
     WHERE x.doctor_id = d.id AND x.appointment_date = a.appointment_date AND x.start_time = a.start_time
 );
+
+-- PATIENT APP TEST ACCOUNT: PAT001 (Mohamed Ali), login phone 0611111111 / Patient@123
+INSERT IGNORE INTO patient_accounts (patient_id, phone, password)
+SELECT id, '0611111111', '$2y$10$b5ULwEtLNOE67UTBbHj2k.cgCH2W6.iWiDnlrFwGDH21Y.udFh/v2'
+FROM patients WHERE patient_code = 'PAT001';

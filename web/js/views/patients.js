@@ -112,7 +112,11 @@ export async function patientDetailView(view, id, isCurrent) {
               <dt>Date of birth</dt><dd>${p.dob ? `${date(p.dob)} (${age(p.dob)} yrs)` : '—'}</dd>
               <dt>Phone</dt><dd>${raw(p.phone ? html`<a href="tel:${p.phone}">${p.phone}</a>` : '—')}</dd>
               <dt>Address</dt><dd>${p.address || '—'}</dd>
+              <dt>App account</dt><dd>${p.app_account
+                ? [p.app_account.phone, p.app_account.email].filter(Boolean).join(' · ') + (p.app_account.status ? '' : ' (disabled)')
+                : 'None'}</dd>
             </dl>
+            ${raw(p.app_account && canManage() ? '<button class="btn secondary sm" id="btn-reset-code" style="margin-top:1rem">App password reset code</button>' : '')}
           </div>
         </div>
       </div>`;
@@ -122,6 +126,20 @@ export async function patientDetailView(view, id, isCurrent) {
     });
     $('#btn-edit', view)?.addEventListener('click', () => openPatientForm(p, load));
     $('#btn-book', view)?.addEventListener('click', () => openAppointmentForm({ patientId: p.id, onSaved: load }).catch(toastError));
+    $('#btn-reset-code', view)?.addEventListener('click', async () => {
+      if (!await confirmDialog('App password reset code',
+        `Create a one-time code so ${p.full_name} can set a new app password? Any earlier code stops working.`, 'Create code')) return;
+      try {
+        const r = await api.appResetCode(p.id);
+        modal({
+          title: 'App password reset code',
+          body: html`<p>Give this code to <strong>${p.full_name}</strong>. In the app they choose
+            <em>Forgot password</em> and enter it with their phone or email and a new password.</p>
+            <p style="font-size:2rem;font-weight:700;letter-spacing:.3em;text-align:center;margin:1rem 0">${r.code}</p>
+            <p class="small muted">Valid until ${r.expires_at}. It is shown only once.</p>`,
+        });
+      } catch (err) { toastError(err); }
+    });
     $('#btn-del', view)?.addEventListener('click', async () => {
       if (!await confirmDialog('Delete patient', `Delete ${p.full_name} (${p.patient_code})? This cannot be undone.`)) return;
       try {
